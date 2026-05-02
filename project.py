@@ -17,8 +17,8 @@ from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 
 app = dash.Dash(__name__)
 
-df = None
-pipeline = None
+df = None #populated once user uploads a csv file
+pipeline = None #populated once user trains the model
 
 app.layout = html.Div(
     children=[
@@ -123,8 +123,8 @@ def load_csv(contents, filename):
 
     #PREPROCESSING
  
-    df = df.drop(columns="fnlwgt") #not necessary for model
-    df = df.drop(columns="education-num") #redundant column
+    df = df.drop(columns="fnlwgt") #it is a census sampling weight & not predictive => removing it
+    df = df.drop(columns="education-num") #redundant column, we have education column already
     
     dropdown_options = []
     for col in df.columns:
@@ -149,7 +149,7 @@ def load_csv(contents, filename):
 def update_selectors(selected_target):
     checklist_options = []
     for col in df.columns:
-        if col==selected_target: 
+        if col==selected_target: #we don't want the target to be in features checklist
             continue
         checklist_options.append({
             "label":col,
@@ -159,7 +159,7 @@ def update_selectors(selected_target):
     radio_options_cat = []
     nonNumeric = df.select_dtypes(exclude='number')
     for col in nonNumeric.columns:
-        if col==selected_target: 
+        if col==selected_target:  #we don't want the target to be compared to target
             continue
         radio_options_cat.append({
             "label":col,
@@ -169,7 +169,7 @@ def update_selectors(selected_target):
     radio_options_num = []
     numeric = df.select_dtypes(include='number')
     for col in numeric.columns:
-        if col==selected_target: 
+        if col==selected_target: #we don't want the target to be compared to target
             continue
         radio_options_num.append({
             "label":col,
@@ -191,8 +191,8 @@ def class_distribution_graph(feature, target):
     grouped = df.groupby([feature, target]).size()
 
     x_axis = []
-    y_axis= []
-    group = []
+    y_axis= [] 
+    group = [] # holds the >50k or <=50k
     
     for (feature_value, target_value), count in grouped.items():
         x_axis.append(feature_value)
@@ -234,6 +234,7 @@ def train_model(n_clicks, features, target):
     global df
     global pipeline
 
+    #early returns in case of errors
     if target is None:
         return "Error: Select a target.", ""
 
@@ -280,14 +281,17 @@ def train_model(n_clicks, features, target):
 
     transformers = []
 
-    transformers.append((
+    #current dataset doesn't have missing numerical values. However, necessary for future datasets 
+    #no standardization needed for decision tree.
+    transformers.append(( 
         "numerical",
         Pipeline([
-        ('imputer', SimpleImputer(strategy='mean'))
+            ('imputer', SimpleImputer(strategy='median')) 
         ]),
         numeric_cols
     ))
 
+    #nominal data is one hot encoded & missing values are replaced with Unkown
     transformers.append((
         "nominal",
         Pipeline([
@@ -297,6 +301,8 @@ def train_model(n_clicks, features, target):
         nominal_cols
     
     ))
+
+    #ordinal data (currently only education) is ordered in numerical order 
     transformers.append((
         "ordinal",
         Pipeline([
@@ -311,22 +317,23 @@ def train_model(n_clicks, features, target):
     preprocessor = ColumnTransformer(transformers=transformers)
 
     pipeline = Pipeline([("preprocessor", preprocessor), ("decTree", DecisionTreeClassifier(random_state=42, max_depth=10, min_samples_leaf=5, min_samples_split=2))])
+    #these are the found optimal hyperparameters from grid search in Stage 2
 
 
     x_train, x_test, y_train, y_test = train_test_split(X, y, test_size=.2, train_size=.8, random_state=42)
 
     pipeline.fit(x_train, y_train)
 
-    decTree_train_accuracy = accuracy_score(y_test, pipeline.predict(x_test))
-    decTree_train_f1 = f1_score(y_test, pipeline.predict(x_test))
+    decTree_test_accuracy = accuracy_score(y_test, pipeline.predict(x_test))
+    decTree_test_f1 = f1_score(y_test, pipeline.predict(x_test))
 
-    return f"The Accuracy is: {decTree_train_accuracy}", f"The F1 Score is: {decTree_train_f1}"
+    return f"The Accuracy is: {decTree_test_accuracy}", f"The F1 Score is: {decTree_test_f1}"
 
-#PREDICT INCOME GROUP
+#PREDICT INCOME CLASS
 @app.callback(
     Output('pred_output', 'children'),
     Input('predict_button', 'n_clicks'),
-    State('input_vals', 'value'),
+    State('input_vals', 'value'), #user input, assumtion is user types comma seperated in the order of selected features left to right
     State('train_checklist', 'value'),
     prevent_initial_call=True
 )
